@@ -3,12 +3,16 @@ package com.adhm.dawam.controller;
 import com.adhm.dawam.dto.SectionRequest;
 import com.adhm.dawam.dto.SectionResponse;
 import com.adhm.dawam.entity.Section;
+import com.adhm.dawam.entity.Task;
 import com.adhm.dawam.repository.SectionRepository;
+import com.adhm.dawam.repository.TaskCompletionRepository;
+import com.adhm.dawam.repository.TaskRepository;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -22,6 +26,8 @@ import java.util.stream.Collectors;
 public class SectionController {
 
     private final SectionRepository sectionRepository;
+    private final TaskRepository taskRepository;
+    private final TaskCompletionRepository taskCompletionRepository;
 
     @GetMapping
     public List<SectionResponse> listSections(@AuthenticationPrincipal Jwt jwt) {
@@ -64,6 +70,7 @@ public class SectionController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @Transactional
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteSection(@AuthenticationPrincipal Jwt jwt,
                                               @PathVariable UUID id) {
@@ -72,6 +79,10 @@ public class SectionController {
         return sectionRepository.findById(id)
                 .filter(section -> section.getUserId().equals(userId))
                 .map(section -> {
+                    // No DB cascades: remove completions, then tasks (rules cascade via JPA), then the section.
+                    List<Task> tasks = taskRepository.findBySectionIdOrderByPosition(id);
+                    taskCompletionRepository.deleteByTaskIdIn(tasks.stream().map(Task::getId).toList());
+                    taskRepository.deleteAll(tasks);
                     sectionRepository.delete(section);
                     return ResponseEntity.noContent().<Void>build();
                 })

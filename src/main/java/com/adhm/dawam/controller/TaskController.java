@@ -102,6 +102,7 @@ public class TaskController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @Transactional
     @DeleteMapping("/{taskId}")
     public ResponseEntity<Void> deleteTask(@AuthenticationPrincipal Jwt jwt,
                                            @PathVariable UUID sectionId,
@@ -112,6 +113,8 @@ public class TaskController {
                 .filter(task -> task.getSection().getId().equals(sectionId))
                 .filter(task -> task.getSection().getUserId().equals(userId))
                 .map(task -> {
+                    // No DB cascade from task_completions, so remove them first.
+                    taskCompletionRepository.deleteByTaskIdIn(List.of(taskId));
                     taskRepository.delete(task);
                     return ResponseEntity.noContent().<Void>build();
                 })
