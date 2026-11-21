@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,15 +33,17 @@ public class TaskController {
 
     @GetMapping
     public ResponseEntity<List<TaskResponse>> listTasks(@AuthenticationPrincipal Jwt jwt,
-                                                        @PathVariable UUID sectionId) {
+                                                        @PathVariable UUID sectionId,
+                                                        @RequestParam(defaultValue = "UTC") String timezone) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        LocalDate today = todayIn(timezone);
 
         return sectionRepository.findById(sectionId)
                 .filter(section -> section.getUserId().equals(userId))
                 .map(section -> {
                     List<TaskResponse> tasks = taskRepository.findBySectionIdOrderByPosition(sectionId)
                             .stream()
-                            .map(this::toResponseWithDoneToday)
+                            .map(task -> toResponseWithDoneToday(task, today))
                             .toList();
                     return ResponseEntity.ok(tasks);
                 })
@@ -50,8 +53,10 @@ public class TaskController {
     @PostMapping
     public ResponseEntity<TaskResponse> createTask(@AuthenticationPrincipal Jwt jwt,
                                                    @PathVariable UUID sectionId,
-                                                   @Valid @RequestBody TaskRequest request) {
+                                                   @Valid @RequestBody TaskRequest request,
+                                                   @RequestParam(defaultValue = "UTC") String timezone) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        LocalDate today = todayIn(timezone);
 
         return sectionRepository.findById(sectionId)
                 .filter(section -> section.getUserId().equals(userId))
@@ -68,7 +73,7 @@ public class TaskController {
                     applyTypeSpecificFields(task, request);
 
                     Task saved = taskRepository.save(task);
-                    return ResponseEntity.ok(toResponseWithDoneToday(saved));
+                    return ResponseEntity.ok(toResponseWithDoneToday(saved, today));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -77,8 +82,10 @@ public class TaskController {
     public ResponseEntity<TaskResponse> updateTask(@AuthenticationPrincipal Jwt jwt,
                                                    @PathVariable UUID sectionId,
                                                    @PathVariable UUID taskId,
-                                                   @Valid @RequestBody TaskRequest request) {
+                                                   @Valid @RequestBody TaskRequest request,
+                                                   @RequestParam(defaultValue = "UTC") String timezone) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        LocalDate today = todayIn(timezone);
 
         return taskRepository.findById(taskId)
                 .filter(task -> task.getSection().getId().equals(sectionId))
@@ -90,7 +97,7 @@ public class TaskController {
                     applyTypeSpecificFields(task, request);
 
                     Task saved = taskRepository.save(task);
-                    return ResponseEntity.ok(toResponseWithDoneToday(saved));
+                    return ResponseEntity.ok(toResponseWithDoneToday(saved, today));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -115,8 +122,10 @@ public class TaskController {
     @PutMapping("/{taskId}/toggle")
     public ResponseEntity<TaskResponse> toggleCompletion(@AuthenticationPrincipal Jwt jwt,
                                                          @PathVariable UUID sectionId,
-                                                         @PathVariable UUID taskId) {
+                                                         @PathVariable UUID taskId,
+                                                         @RequestParam(defaultValue = "UTC") String timezone) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        LocalDate today = todayIn(timezone);
 
         return taskRepository.findById(taskId)
                 .filter(task -> task.getSection().getId().equals(sectionId))
@@ -126,7 +135,6 @@ public class TaskController {
                         task.setCompleted(!task.isCompleted());
                         taskRepository.save(task);
                     } else {
-                        LocalDate today = LocalDate.now();
                         var existing = taskCompletionRepository.findByTaskIdAndCompletedDate(taskId, today);
 
                         if (existing.isPresent()) {
@@ -139,7 +147,7 @@ public class TaskController {
                         }
                     }
 
-                    return ResponseEntity.ok(toResponseWithDoneToday(task));
+                    return ResponseEntity.ok(toResponseWithDoneToday(task, today));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -148,8 +156,10 @@ public class TaskController {
     @PutMapping("/reorder")
     public ResponseEntity<List<TaskResponse>> reorderTasks(@AuthenticationPrincipal Jwt jwt,
                                                            @PathVariable UUID sectionId,
-                                                           @RequestBody List<UUID> orderedIds) {
+                                                           @RequestBody List<UUID> orderedIds,
+                                                           @RequestParam(defaultValue = "UTC") String timezone) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        LocalDate today = todayIn(timezone);
 
         return sectionRepository.findById(sectionId)
                 .filter(section -> section.getUserId().equals(userId))
@@ -170,7 +180,7 @@ public class TaskController {
 
                     List<TaskResponse> updated = taskRepository.findBySectionIdOrderByPosition(sectionId)
                             .stream()
-                            .map(this::toResponseWithDoneToday)
+                            .map(task -> toResponseWithDoneToday(task, today))
                             .toList();
 
                     return ResponseEntity.ok(updated);
@@ -183,8 +193,10 @@ public class TaskController {
     public ResponseEntity<TaskResponse> moveTask(@AuthenticationPrincipal Jwt jwt,
                                                  @PathVariable UUID sectionId,
                                                  @PathVariable UUID taskId,
-                                                 @RequestBody Map<String, String> body) {
+                                                 @RequestBody Map<String, String> body,
+                                                 @RequestParam(defaultValue = "UTC") String timezone) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        LocalDate today = todayIn(timezone);
         UUID targetSectionId = UUID.fromString(body.get("targetSectionId"));
 
         return taskRepository.findById(taskId)
@@ -197,18 +209,26 @@ public class TaskController {
                             task.setSection(targetSection);
                             task.setPosition(nextPosition);
                             Task saved = taskRepository.save(task);
-                            return ResponseEntity.ok(toResponseWithDoneToday(saved));
+                            return ResponseEntity.ok(toResponseWithDoneToday(saved, today));
                         }))
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    private TaskResponse toResponseWithDoneToday(Task task) {
+    // The JVM runs in UTC, so "today" must come from the user's timezone. Invalid zones fall back to UTC.
+    private LocalDate todayIn(String timezone) {
+        try {
+            return LocalDate.now(ZoneId.of(timezone));
+        } catch (Exception e) {
+            return LocalDate.now(ZoneId.of("UTC"));
+        }
+    }
+
+    private TaskResponse toResponseWithDoneToday(Task task, LocalDate today) {
         TaskResponse response = TaskResponse.from(task);
 
         if (task.getType() == Task.TaskType.ONE_TIME) {
             response.setDoneToday(task.isCompleted());
         } else {
-            LocalDate today = LocalDate.now();
             boolean doneToday = taskCompletionRepository
                     .findByTaskIdAndCompletedDate(task.getId(), today)
                     .isPresent();
