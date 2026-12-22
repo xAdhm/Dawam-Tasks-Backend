@@ -1,6 +1,12 @@
 # ✅ Dawam Tasks Backend
 A Spring Boot REST API for a daily task/habit tracker — sections, one-time tasks, recurring tasks with per-day completion tracking, a calendar endpoint, and cross-section task moving. Secured by Supabase Auth JWTs. Powers the [Dawam-Tasks-Web](https://github.com/xAdhm/Dawam-Tasks-Web) frontend.
 
+![A calendar request with a Supabase JWT, the JSON for one day, and the same day in the Dawam app](docs/demo/calendar-api.gif)
+
+*Sample data. The request is checked against Supabase's JWKS, and "today" is worked out in the caller's timezone.*
+
+**Live API:** `https://dawam-api.onrender.com` (Docker on Render) · **Live app:** [dawam-tasks.vercel.app](https://dawam-tasks.vercel.app)
+
 ---
 
 ## 🛠️ Tech Stack
@@ -58,7 +64,18 @@ Other useful commands: `./mvnw test`, `./mvnw clean package`.
 ---
 
 ## 📡 API Endpoints
-All endpoints below require a valid `Authorization: Bearer <supabase-jwt>` header — `SecurityConfig` applies `.anyRequest().authenticated()` globally, so there are no public routes, not even `/me`. CORS is restricted to `http://localhost:3000` and `https://dawam-tasks.vercel.app`.
+Every endpoint except `GET /health` requires a valid `Authorization: Bearer <supabase-jwt>` header. `SecurityConfig` permits `/health` and applies `.anyRequest().authenticated()` to everything else.
+
+**Timezone:** every task endpoint and `GET /calendar` take an optional `timezone` query parameter (an IANA zone such as `America/New_York`, default `UTC`). The JVM runs in UTC, so the API uses this zone to decide what "today" is for `doneToday`, `dueTodayFlag` and recurring-task toggles. An invalid zone falls back to UTC. CORS is restricted to `http://localhost:3000` and `https://dawam-tasks.vercel.app`.
+
+### 💓 `GET /health`
+Public liveness check, used by the host to see that the service is up.
+
+**Auth required:** none.
+
+**Response `200`:** plain text `ok`.
+
+---
 
 ### 👤 `GET /me`
 Debug/whoami endpoint — confirms the token is valid and shows what the API sees.
@@ -265,6 +282,7 @@ Returns all tasks (one-time and recurring) that fall within a given date range, 
 **Query parameters:**
 - `start` — start date, inclusive, format `YYYY-MM-DD`
 - `end` — end date, inclusive, format `YYYY-MM-DD`
+- `timezone` — optional IANA zone, default `UTC`
 
 **Response `200`:** a map of date string → task list. Every day in the range is included as a key, even days with no tasks:
 ```json
